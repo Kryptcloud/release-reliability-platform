@@ -1,0 +1,220 @@
+name: CI
+
+# Every push and PR must prove four things:
+#   1. lint        - YAML parses, shell scripts are shellcheck-clean
+#   2. image       - the Docker image builds and is scanned with Trivy
+#   3. manifests   - Kustomize renders both overlays, schemas validate,
+#                    Terraform is formatted and validates
+#   4. kind-smoke  - the dev overlay actually runs in a real (kind) cluster,
+#                    serves traffic, survives a deliberately bad release,
+#                    and rolls back to healthy. This is the drill that
+#                    matters at 2am, so it runs on every change.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint (YAML + shellcheck)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse every YAML file
+        run: |
+          python3 - <<'PY'
+          import glob, sys
+          try:
+              import yaml
+          except ImportError:
+              sys.exit("PyYAML not available on runner")
+          files = sorted(
+              glob.glob("**/*.yml", recursive=True)
+              + glob.glob("**/*.yaml", recursive=True)
+          )
+          failed = False
+          for path in files:
+              if path.startswith(".git/"):
+                  continue
+              try:
+                  with open(path) as fh:
+                      list(yaml.safe_load_all(fh))
+              except Exception as exc:
+                  failed = True
+                  print(f"INVALID YAML: {path}: {exc}")
+          print(f"checked {len(files)} YAML files")
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: ShellCheck scripts
+        uses: ludeeus/action-shellcheck@2.0.0
+        with:
+          scandir: ./scripts
+          severity: warning
+
+  image:
+    name: Build + Trivy scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image (no push in CI)
+        uses: docker/build-push-action@v6
+        with:
+          context: ./app
+          load: true
+          tags: release-reliability-platform:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Trivy vulnerability scan (report)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: release-reliability-platform:ci
+          format: table
+          severity: CRITICAL,HIGH
+          # Report-only for now: base-image CVEs with no fix available
+          # should be visible, not a permanently red pipeline people
+          # learn to ignore. Tighten exit-code to 1 once the base image
+          # is clean and rebuilt on a schedule.
+          ignore-unfixed: true
+          exit-code: "0"
+
+  manifests:
+    name: Kustomize + kubeconform + Terraform validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.30.4
+
+      - name: Install kubeconform
+        run: |
+          KUBECONFORM_VERSION=v0.6.7
+          curl -fsSL -o /tmp/kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          tar -xzf /tmp/kubeconform.tar.gz -C /tmp kubeconform
+          sudo install -m 0755 /tmp/kubeconform /usr/local/bin/kubeconform
+          kubeconform -v
+
+      - name: Render + validate dev overlay
+        run: |
+          kubectl kustomize k8s/overlays/dev > /tmp/dev.yaml
+          kubeconform -strict -summary /tmp/dev.yaml
+
+      - name: Render + validate prod overlay
+        run: |
+          kubectl kustomize k8s/overlays/prod > /tmp/prod.yaml
+          kubeconform -strict -summary /tmp/prod.yaml
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Terraform fmt + validate (no AWS credentials, no apply)
+        working-directory: terraform/aws
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+
+  kind-smoke:
+    name: kind smoke test + rollback drill
+    runs-on: ubuntu-24.04
+    needs: [lint, manifests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1.10.0
+        with:
+          cluster_name: rrp-ci
+          kubectl_version: v1.30.4
+
+      - name: Build image and load it into kind
+        run: |
+          docker build -t release-reliability-platform:ci ./app
+          kind load docker-image release-reliability-platform:ci --name rrp-ci
+
+      - name: Deploy dev overlay with the CI image
+        run: |
+          kubectl apply -k k8s/overlays/dev
+          kubectl -n release-reliability set image \
+            deployment/release-reliability \
+            app=release-reliability-platform:ci
+          kubectl -n release-reliability rollout status \
+            deployment/release-reliability --timeout=180s
+          kubectl -n release-reliability get pods,svc
+
+      - name: Smoke test over port-forward
+        run: |
+          kubectl -n release-reliability port-forward \
+            svc/release-reliability 18080:80 > /tmp/pf.log 2>&1 &
+          PF_PID=$!
+          trap 'kill ${PF_PID} || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then break; fi
+            sleep 2
+            if [ "${i}" = "30" ]; then
+              echo "smoke test never became healthy"; cat /tmp/pf.log; exit 1
+            fi
+          done
+          curl -fsS http://127.0.0.1:18080/readyz
+          curl -fsS http://127.0.0.1:18080/ | grep -qi "Release Reliability"
+          echo "smoke test passed"
+
+      - name: Rollback drill - bad image must not take the service down
+        run: |
+          echo "== Deploying a deliberately broken image tag =="
+          kubectl -n release-reliability set image \
+            deployment/release-reliability \
+            app=release-reliability-platform:does-not-exist
+          echo "== Rollout should stall (old pods keep serving) =="
+          if kubectl -n release-reliability rollout status \
+               deployment/release-reliability --timeout=60s; then
+            echo "ERROR: bad rollout unexpectedly succeeded"; exit 1
+          fi
+          kubectl -n release-reliability get pods
+          echo "== Rolling back =="
+          kubectl -n release-reliability rollout undo \
+            deployment/release-reliability
+          kubectl -n release-reliability rollout status \
+            deployment/release-reliability --timeout=180s
+          kubectl -n release-reliability get pods
+
+      - name: Verify healthy after rollback
+        run: |
+          kubectl -n release-reliability port-forward \
+            svc/release-reliability 18080:80 > /tmp/pf2.log 2>&1 &
+          PF_PID=$!
+          trap 'kill ${PF_PID} || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/healthz; then break; fi
+            sleep 2
+            if [ "${i}" = "30" ]; then
+              echo "service not healthy after rollback"; cat /tmp/pf2.log; exit 1
+            fi
+          done
+          echo "rollback drill passed: bad release blocked, undo restored health"
+
+      - name: Debug info on failure
+        if: failure()
+        run: |
+          kubectl -n release-reliability get all || true
+          kubectl -n release-reliability describe pods || true
+          kubectl -n release-reliability get events --sort-by=.lastTimestamp || true

@@ -1,0 +1,33 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+# backend.tf contains account-specific values - keep it local
+terraform/aws/backend.tf
+
+# Local backups created by scripts/backup-config.sh
+backups/
+
+# Docker / compose
+.env
+monitoring/.env
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Misc
+*.log
+tmp/

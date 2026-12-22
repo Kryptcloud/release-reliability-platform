@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+spec:
+  # Voluntary disruptions (node drains, cluster upgrades) must always
+  # leave at least one pod serving.
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: release-reliability

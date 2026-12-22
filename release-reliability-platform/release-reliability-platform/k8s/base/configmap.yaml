@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+data:
+  # Non-secret runtime config. Secrets belong in a Secret (or better, an
+  # external secrets manager) - never in a ConfigMap or in git.
+  APP_NAME: "release-reliability-platform"
+  APP_ENV: "base"
+  LOG_LEVEL: "info"

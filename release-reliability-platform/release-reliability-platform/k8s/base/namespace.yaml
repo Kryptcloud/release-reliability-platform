@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+    app.kubernetes.io/part-of: release-reliability-platform

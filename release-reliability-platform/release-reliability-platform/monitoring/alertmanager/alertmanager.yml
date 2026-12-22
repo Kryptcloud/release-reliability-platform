@@ -1,0 +1,38 @@
+# Alertmanager routing.
+#
+# REPLACE-ME: the default receiver below is a placeholder webhook so the
+# local stack starts cleanly. Point it at Slack / PagerDuty / email before
+# relying on it - an alert nobody receives is the same as no alert.
+# Never commit real webhook URLs or tokens; inject them via your secrets
+# manager / environment in a real deployment.
+
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ["alertname", "severity"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: placeholder-webhook
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: placeholder-webhook
+      repeat_interval: 1h
+
+# If the target is down, don't also page about latency and error rates
+# for the same incident.
+inhibit_rules:
+  - source_matchers:
+      - alertname="TargetDown"
+    target_matchers:
+      - severity="warning"
+    equal: ["instance"]
+
+receivers:
+  - name: placeholder-webhook
+    webhook_configs:
+      # REPLACE-ME with your real Slack/PagerDuty webhook (via secrets).
+      - url: "https://example.com/replace-me-alert-webhook"
+        send_resolved: true

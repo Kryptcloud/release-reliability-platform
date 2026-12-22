@@ -1,0 +1,111 @@
+# Alert rules for the Release Reliability Platform.
+#
+# Two groups:
+#   release-reliability-local   - fires against the docker-compose stack
+#                                 (nginx-exporter metrics). Try it: stop the
+#                                 app container and watch TargetDown fire.
+#   release-reliability-cluster - same platform on Kubernetes. Needs
+#                                 kube-state-metrics and ingress-nginx
+#                                 controller metrics (kube-prometheus-stack
+#                                 provides both). Dormant locally by design:
+#                                 the metrics simply do not exist yet.
+#
+# Every alert links to the runbook that tells the on-call what to do.
+# An alert without a runbook is just anxiety with a timestamp.
+
+groups:
+  - name: release-reliability-local
+    rules:
+      - alert: TargetDown
+        expr: up{job="release-reliability-app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Release Reliability app target is down"
+          description: "Prometheus cannot scrape the app exporter for {{ $labels.instance }}. The app or the exporter is down."
+          runbook_url: "https://github.com/Kryptcloud/release-reliability-platform/blob/main/docs/runbooks/alert-target-down.md"
+
+      - alert: NginxConnectionSaturation
+        expr: nginx_connections_active > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High active nginx connections"
+          description: "{{ $value }} active connections. Check for slow clients, a traffic spike, or a downstream stall before raising limits."
+
+      - alert: NoTrafficReceived
+        expr: rate(nginx_http_requests_total[5m]) == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "No HTTP requests reaching the app"
+          description: "Zero requests for 10 minutes. Either traffic stopped upstream (DNS/ingress/LB) or the app stopped serving. Check the ingress path first."
+
+  - name: release-reliability-cluster
+    rules:
+      # Requires: kube-state-metrics
+      - alert: PodCrashLooping
+        expr: |
+          rate(kube_pod_container_status_restarts_total{namespace="release-reliability"}[15m]) * 60 * 15 > 3
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Pod {{ $labels.pod }} is crash-looping"
+          description: "Container {{ $labels.container }} restarted more than 3 times in 15 minutes."
+          runbook_url: "https://github.com/Kryptcloud/release-reliability-platform/blob/main/docs/runbooks/crashloopbackoff.md"
+
+      # Requires: kube-state-metrics
+      - alert: DeploymentReplicasUnavailable
+        expr: |
+          kube_deployment_status_replicas_unavailable{namespace="release-reliability"} > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Deployment {{ $labels.deployment }} has unavailable replicas"
+          description: "A rollout is stuck or pods cannot start. Check rollout status, then image pull and probe failures."
+          runbook_url: "https://github.com/Kryptcloud/release-reliability-platform/blob/main/docs/runbooks/failed-rollout-rollback.md"
+
+      # Requires: kube-state-metrics
+      - alert: PodImagePullBackOff
+        expr: |
+          kube_pod_container_status_waiting_reason{namespace="release-reliability", reason=~"ImagePullBackOff|ErrImagePull"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Pod {{ $labels.pod }} cannot pull its image"
+          description: "Wrong tag, private registry without credentials, or registry outage."
+          runbook_url: "https://github.com/Kryptcloud/release-reliability-platform/blob/main/docs/runbooks/imagepullbackoff.md"
+
+      # Requires: ingress-nginx controller metrics
+      - alert: HighHttp5xxRate
+        expr: |
+          sum(rate(nginx_ingress_controller_requests{namespace="release-reliability", status=~"5.."}[5m]))
+            /
+          sum(rate(nginx_ingress_controller_requests{namespace="release-reliability"}[5m]))
+            > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "More than 5% of requests are returning 5xx"
+          description: "Error ratio is {{ $value | humanizePercentage }} over 5 minutes. If this started right after a deploy, roll back first and debug second."
+          runbook_url: "https://github.com/Kryptcloud/release-reliability-platform/blob/main/docs/runbooks/failed-rollout-rollback.md"
+
+      # Requires: ingress-nginx controller metrics
+      - alert: HighRequestLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(nginx_ingress_controller_request_duration_seconds_bucket{namespace="release-reliability"}[5m])) by (le)
+          ) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p95 request latency above 1s"
+          description: "p95 latency is {{ $value }}s. Check pod CPU saturation and HPA headroom before blaming the network."

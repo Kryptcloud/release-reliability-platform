@@ -1,0 +1,42 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: release-reliability
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Traffic from the ingress controller and from Prometheus scraping,
+    # plus same-namespace traffic (smoke tests, debugging pods).
+    # NOTE: kind's default CNI (kindnet) does not enforce NetworkPolicy,
+    # so this never blocks the local/CI smoke test. On EKS it needs a CNI
+    # with policy enforcement enabled (e.g. VPC CNI network policy).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector: {}
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # DNS only. The workload calls nothing else, so it gets nothing else.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

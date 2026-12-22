@@ -1,0 +1,40 @@
+# Prometheus config for the local monitoring stack.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    platform: release-reliability
+    environment: local
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - alertmanager:9093
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - localhost:9090
+
+  # App metrics via nginx-prometheus-exporter (stub_status).
+  - job_name: release-reliability-app
+    static_configs:
+      - targets:
+          - nginx-exporter:9113
+        labels:
+          app: release-reliability
+
+  - job_name: alertmanager
+    static_configs:
+      - targets:
+          - alertmanager:9093
+
+  # In Kubernetes this job is replaced by service discovery
+  # (kubernetes_sd_configs / kube-prometheus-stack ServiceMonitors)
+  # scraping the pods, kube-state-metrics and the ingress controller.
+  # The alert rules already include the cluster-side expressions.

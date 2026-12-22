@@ -1,0 +1,27 @@
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: release-reliability
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          # CPU requests are set on the Deployment, which is what makes
+          # this percentage meaningful.
+          averageUtilization: 70
+  behavior:
+    scaleDown:
+      # Don't flap: wait 5 minutes of calm before removing pods.
+      stabilizationWindowSeconds: 300

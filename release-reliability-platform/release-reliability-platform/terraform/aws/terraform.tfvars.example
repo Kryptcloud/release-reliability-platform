@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars and adjust. tfvars files are gitignored.
+# environment = "dev"
+# aws_region  = "eu-west-1"
+
+# Cost controls - read terraform/aws/README.md before changing these.
+# enable_nat_gateway = false
+# node_instance_types = ["t3.medium"]
+# node_desired_size = 2
+
+# Restrict the EKS API endpoint to your own IP before real use:
+# cluster_endpoint_public_access_cidrs = ["203.0.113.10/32"]

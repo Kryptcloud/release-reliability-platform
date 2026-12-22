@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+  annotations:
+    # Assumes ingress-nginx. In the kind smoke test there is no ingress
+    # controller, so CI verifies via port-forward instead - the Ingress
+    # object itself applies fine either way.
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "false"
+spec:
+  ingressClassName: nginx
+  rules:
+    # Placeholder host - overlays override per environment.
+    # Replace with a real domain (and add TLS via cert-manager) before
+    # exposing this anywhere public.
+    - host: release.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: release-reliability
+                port:
+                  name: http

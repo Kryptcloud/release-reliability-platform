@@ -1,0 +1,22 @@
+# Remote state example - NOT active.
+#
+# Before the first real apply:
+#   1. Create the S3 bucket (versioning ON, encryption ON, public access
+#      blocked) and the DynamoDB table (partition key: LockID, type String)
+#      once, outside this stack.
+#   2. Copy this file to backend.tf and fill in your values.
+#   3. Run `terraform init` and let it migrate state.
+#
+# Never commit a backend.tf containing account-specific values you do not
+# want public, and never share a state file - it contains secrets in
+# plain text.
+
+# terraform {
+#   backend "s3" {
+#     bucket         = "replace-me-terraform-state"
+#     key            = "release-reliability-platform/dev/terraform.tfstate"
+#     region         = "eu-west-1"
+#     dynamodb_table = "replace-me-terraform-locks"
+#     encrypt        = true
+#   }
+# }

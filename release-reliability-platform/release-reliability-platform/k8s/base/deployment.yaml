@@ -1,0 +1,106 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+  labels:
+    app.kubernetes.io/name: release-reliability
+    app.kubernetes.io/part-of: release-reliability-platform
+spec:
+  replicas: 2
+  # Keep enough history that `kubectl rollout undo` can actually save you.
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      # Never take a healthy pod away before its replacement is ready.
+      # This is what makes a bad release a non-event instead of an outage.
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: release-reliability
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: release-reliability
+        app.kubernetes.io/part-of: release-reliability-platform
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: /stub_status
+    spec:
+      serviceAccountName: release-reliability
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: release-reliability
+      containers:
+        - name: app
+          # CI publishes this image to GHCR on every merge to main.
+          # Overlays pin the tag per environment (dev tracks latest,
+          # prod is pinned to a release). Locally, `kubectl set image`
+          # or the kind smoke test swaps in a locally built image.
+          image: ghcr.io/kryptcloud/release-reliability-platform:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: app-config
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "250m"
+              memory: "128Mi"
+          # Liveness restarts a wedged container; readiness controls
+          # whether the pod receives traffic. Different jobs, different
+          # endpoints, different timing.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 101
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            # nginx pid + temp paths live here (see app/nginx.conf).
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

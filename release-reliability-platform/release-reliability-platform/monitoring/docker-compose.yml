@@ -1,0 +1,95 @@
+# Local monitoring stack: the app + Prometheus + Grafana + Alertmanager.
+#
+#   docker compose -f monitoring/docker-compose.yml up -d
+#   Grafana      http://localhost:3000  (admin / $GRAFANA_ADMIN_PASSWORD, default: admin - change it)
+#   Prometheus   http://localhost:9090
+#   Alertmanager http://localhost:9093
+#   App          http://localhost:8080
+#
+# This is the local/demo stack. In a cluster the same dashboards and alert
+# rules run under kube-prometheus-stack; the rules file documents which
+# alerts need cluster metrics (kube-state-metrics, ingress-nginx).
+
+services:
+  app:
+    build:
+      context: ../app
+    image: release-reliability-platform:local
+    container_name: rrp-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    # Same hardening as Kubernetes: read-only root fs, tmpfs for /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  nginx-exporter:
+    # Turns nginx stub_status into Prometheus metrics.
+    image: nginx/nginx-prometheus-exporter:1.2.0
+    container_name: rrp-nginx-exporter
+    restart: unless-stopped
+    command:
+      - -nginx.scrape-uri=http://app:8080/stub_status
+    depends_on:
+      - app
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    container_name: rrp-prometheus
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    depends_on:
+      - nginx-exporter
+      - alertmanager
+
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: rrp-alertmanager
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "9093:9093"
+    volumes:
+      - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: rrp-grafana
+    restart: unless-stopped
+    environment:
+      # Override in a .env file next to this compose file. The default is
+      # only acceptable on your own laptop.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

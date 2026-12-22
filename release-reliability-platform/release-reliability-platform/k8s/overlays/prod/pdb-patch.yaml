@@ -1,0 +1,7 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+spec:
+  minAvailable: 2

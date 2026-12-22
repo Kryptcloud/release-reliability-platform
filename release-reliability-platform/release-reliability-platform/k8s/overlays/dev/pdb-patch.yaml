@@ -1,0 +1,8 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+spec:
+  # Single-replica dev: a PDB of 1 would block every node drain forever.
+  minAvailable: 0

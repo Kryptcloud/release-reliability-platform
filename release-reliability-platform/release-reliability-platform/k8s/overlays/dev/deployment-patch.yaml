@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: release-reliability
+  namespace: release-reliability
+spec:
+  template:
+    spec:
+      containers:
+        - name: app
+          # latest + Always so dev really does run the newest build.
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: "25m"
+              memory: "32Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
