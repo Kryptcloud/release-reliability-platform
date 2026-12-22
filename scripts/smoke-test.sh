@@ -49,6 +49,7 @@ echo "==> Checking /readyz"
 curl -fsS "${BASE_URL}/readyz" >/dev/null
 
 echo "==> Checking / serves the status page"
-curl -fsS "${BASE_URL}/" | grep -qi "Release Reliability"
+body="$(curl -fsS "${BASE_URL}/")"
+grep -qi "Release Reliability" <<<"${body}"
 
 echo "Smoke test passed (${NAMESPACE}/${SERVICE} on port ${LOCAL_PORT})."
