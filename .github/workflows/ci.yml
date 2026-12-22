@@ -80,9 +80,10 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Trivy vulnerability scan (report)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: release-reliability-platform:ci
+          version: v0.76.2
           format: table
           severity: CRITICAL,HIGH
           # Report-only for now: base-image CVEs with no fix available
